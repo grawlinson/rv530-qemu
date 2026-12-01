@@ -58,12 +58,16 @@ typedef struct RvkSampler {          /* 336 bytes */
 #define RVK_SF_YUV_TO_RGB (1u << 5)     /* R300_TX_FORMAT_YUV_TO_RGB */
 #define RVK_SF_YVYU      (1u << 6)      /* YUV422 byte order U Y0 V Y1 */
 #define RVK_SF_3D        (1u << 7)
+#define RVK_SF_DXTC_SWIZZLE (1u << 8)   /* R400_DXTC_SWIZZLE_ENABLE: DXT order B G R A */
 
 #define RVK_FK_UNORM 0u
 #define RVK_FK_F16   1u
 #define RVK_FK_F32   2u
 #define RVK_FK_YUV422 3u                /* 2 texels per dword (video) */
 #define RVK_FK_AYUV444 4u
+#define RVK_FK_DXT1  5u                 /* 4x4 blocks; bpp is the block size */
+#define RVK_FK_DXT3  6u
+#define RVK_FK_DXT5  7u
 
 typedef struct RvkSurf {             /* 48 bytes */
     uint32_t base, pitch, bpp, tiling, micro, fmt, flags, cmask, chansrc;
@@ -91,6 +95,10 @@ enum {
     RVK_M_CL_X0, RVK_M_CL_Y0 = RVK_M_CL_X0 + 4, RVK_M_CL_X1 = RVK_M_CL_Y0 + 4,
     RVK_M_CL_Y1 = RVK_M_CL_X1 + 4, RVK_M_CMASK_INDEP = RVK_M_CL_Y1 + 4,
     RVK_M_ZPASS_SLOT, RVK_M_DEPTH_FROM_SHADER,
+    /* fog (FG_FOG_BLEND): mode, the input whose alpha is the fog
+     * coordinate, GA_FOG_SCALE/OFFSET, FG_FOG_FACTOR and color as floats */
+    RVK_M_FOG_EN, RVK_M_FOG_MODE, RVK_M_FOG_SEL, RVK_M_FOG_SCALE,
+    RVK_M_FOG_OFFSET, RVK_M_FOG_FACTOR, RVK_M_FOG_R, RVK_M_FOG_G, RVK_M_FOG_B,
     RVK_M_COUNT
 };
 #define RVK_MISC_WORDS 96

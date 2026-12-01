@@ -529,21 +529,27 @@ static bool fmt_is_compressed(const FmtInfo *fi)
 
 /* Encode the texel format for the Vulkan backend (r5xx_vk.h RvkSampler.fmt):
  * kind | nchan << 4 | bits[i] << (8 + 5i).  False if the GPU path does not
- * implement it (compressed, packed special formats, cube maps); why, when
+ * implement it (ATI1N/2N, packed special formats, cube maps); why, when
  * given, gets the reason. */
 bool r5xx_tex_gpu_format(const R5xxTexSampler *s, uint32_t *fmt, char *why, size_t whylen)
 {
     const FmtInfo *fi = fmt_info(s->hw_format, s->raw[4] & R500_TXFORMAT_MSB);
     uint32_t v, i, total = 0;
     bool yuv = fi->kind == FK_YUV422 || fi->kind == FK_AYUV444;
+    /* DXT1/3/5 run on the GPU (decoded in the shader as in unpack_raw and
+     * apply_swizzle); ATI1N/ATI2N stay on the CPU path */
+    bool dxt = (fi->kind == FK_DXT1 || fi->kind == FK_DXT3 || fi->kind == FK_DXT5) &&
+               !(s->raw[4] & R500_TXFORMAT_MSB);
     const char *r = !s->valid ? "invalid" : s->is_cube ? "cube" :
-                    s->compressed ? "compressed" : (s->yuv_to_rgb && !yuv) ? "YUV_TO_RGB" :
+                    (s->compressed && !dxt) ? "compressed" :
+                    (s->yuv_to_rgb && !yuv) ? "YUV_TO_RGB" :
                     s->depth_compare ? "depth compare" :
                     (s->bpp == 0 || s->bpp > 16) ? "texel size" : NULL;
 
     if (!r) {
         switch (fi->kind) {
         case FK_UNORM: case FK_F16: case FK_F32: case FK_YUV422: case FK_AYUV444:
+        case FK_DXT1: case FK_DXT3: case FK_DXT5:
             break;
         default:
             r = "format";
@@ -582,6 +588,15 @@ bool r5xx_tex_gpu_format(const R5xxTexSampler *s, uint32_t *fmt, char *why, size
         break;
     case FK_AYUV444:
         v = 4;
+        break;
+    case FK_DXT1:
+        v = 5;
+        break;
+    case FK_DXT3:
+        v = 6;
+        break;
+    case FK_DXT5:
+        v = 7;
         break;
     default:
         return false;
