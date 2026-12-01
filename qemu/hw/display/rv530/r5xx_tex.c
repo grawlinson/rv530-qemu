@@ -344,9 +344,10 @@ uint32_t r5xx_tiled_pixel_offset(const R5xxSurfaceLayout *l,
     uint32_t mw, mh;        /* micro tile size in pixels */
     uint32_t off;
 
-    if (l->compressed || (!macro && micro == 0)) {
-        /* Linear.  Compressed surfaces are never tiled by Mesa; x,y are
-         * block coordinates here. */
+    /* For a compressed surface, x,y are block coordinates and bpp is the
+     * block size: blocks tile like pixels of that size. */
+    if (!macro && micro == 0) {
+        /* Linear. */
         return y * l->pitch_bytes + x * bpp;
     }
 
@@ -408,8 +409,7 @@ uint32_t r5xx_surface_row_run(const R5xxSurfaceLayout *l, uint32_t x, uint32_t y
     uint32_t micro = layout_micro_index(bpp, l->tiling, l->micro_mode);
     uint32_t mw, mh, Mw, ix;
 
-    if (l->compressed || (!macro && micro == 0) ||
-        r5xx_addr_is_linear(l->gpu_addr)) {
+    if ((!macro && micro == 0) || r5xx_addr_is_linear(l->gpu_addr)) {
         return UINT32_MAX;
     }
     if (micro) {
@@ -866,13 +866,34 @@ static void apply_swizzle(const R5xxTexSampler *s, const float raw_in[4],
     int i;
 
     memcpy(raw, raw_in, sizeof(raw));
-    if (s->dxtc_swizzle && (s->hw_format == R300_TX_FORMAT_DXT1 ||
-                            s->hw_format == R300_TX_FORMAT_DXT3 ||
-                            s->hw_format == R300_TX_FORMAT_DXT5) &&
+    if ((s->hw_format == R300_TX_FORMAT_DXT1 ||
+         s->hw_format == R300_TX_FORMAT_DXT3 ||
+         s->hw_format == R300_TX_FORMAT_DXT5) &&
         !(s->raw[4] & R500_TXFORMAT_MSB)) {
-        float t = raw[0];
-        raw[0] = raw[2];
-        raw[2] = t;
+        /*
+         * The channel order the TX unit hands DXT texels to the swizzle in.
+         * The decoders above give R, G, B, A.
+         *
+         * With R400_DXTC_SWIZZLE_ENABLE (Mesa sets it on R400/R500, with
+         * X and Z swapped in its swizzle): B, G, R, A.
+         *
+         * Without it (Apple's driver): A, B, G, R.  Apple programs the
+         * reversed swizzle R<-W G<-Z B<-Y A<-X for DXT3, against
+         * R<-X G<-Y B<-Z A<-W for its 8888 textures.  Checked on Redline's
+         * DXT3 sky textures in 10.6.8: decoded with this order and Apple's
+         * registers they match the game's data; with R, G, B, A, red
+         * gets the alpha and every DXT texture comes out red.
+         */
+        float r = raw[0], g = raw[1], b = raw[2], a = raw[3];
+        if (s->dxtc_swizzle) {
+            raw[0] = b;
+            raw[2] = r;
+        } else {
+            raw[0] = a;
+            raw[1] = b;
+            raw[2] = g;
+            raw[3] = r;
+        }
     }
     for (i = 0; i < 4; i++) {
         uint32_t sel = s->swizzle[i];
@@ -934,34 +955,38 @@ static void setup_miptree(R5xxTexSampler *s)
         uint32_t w = r5xx_minify(s->width, i);
         uint32_t h = r5xx_minify(s->height, i);
         uint32_t d = s->is_3d ? r5xx_minify(s->depth, i) : 1;
+        /* Width and height in blocks: pixels, or 4x4 blocks of a
+         * compressed format (whose bpp is the block size). */
+        uint32_t wb = (w + s->block_w - 1) / s->block_w;
+        uint32_t hb = (h + s->block_h - 1) / s->block_h;
         bool macro;
-        uint32_t stride, nblocksy, layer, lvl_size;
+        uint32_t tw, th, stride, nblocksy, layer, lvl_size;
 
         /* r300_texture_macro_switch, rv350 mode (>=), for the mip levels:
          * the base level keeps the macro tiling TX_OFFSET asks for.  Mesa
          * never macro-tiles a base level smaller than a tile, but Apple's
          * driver does (the 7x22 text caret is rendered macro-tiled and then
-         * sampled), and the render backend has no such switch. */
-        macro = base_macro && !s->compressed &&
+         * sampled), and the render backend has no such switch.
+         *
+         * Compressed textures tile in blocks: each block is one "pixel" of
+         * the block's size.  Mesa never tiles them, but Apple's driver
+         * macro-tiles DXT3 (Redline's 1024x1024 sky textures: TX_OFFSET
+         * bit 2 set, 2 KiB tiles of 16 x 8 blocks, checked byte for byte
+         * against the game's data).  For linear compressed textures this
+         * gives the old 32-byte aligned stride. */
+        macro = base_macro &&
                 (i == 0 ||
-                 (w >= pixel_alignment(s->bpp, micro_idx, true, 0) &&
-                  h >= pixel_alignment(s->bpp, micro_idx, true, 1)));
+                 (wb >= pixel_alignment(s->bpp, micro_idx, true, 0) &&
+                  hb >= pixel_alignment(s->bpp, micro_idx, true, 1)));
 
-        if (!s->compressed) {
-            uint32_t tw = pixel_alignment(s->bpp, micro_idx, macro, 0);
-            uint32_t th = pixel_alignment(s->bpp, micro_idx, macro, 1);
-            stride = align_u32(w, tw) * s->bpp;
-            if (pot_height) {
-                h = next_pow2(h);
-            }
-            nblocksy = align_u32(h, th);
-        } else {
-            stride = align_u32((w + s->block_w - 1) / s->block_w * s->bpp, 32);
-            if (pot_height) {
-                h = next_pow2(h);
-            }
-            nblocksy = (h + s->block_h - 1) / s->block_h;
+        tw = pixel_alignment(s->bpp, micro_idx, macro, 0);
+        th = pixel_alignment(s->bpp, micro_idx, macro, 1);
+        stride = align_u32(wb, tw) * s->bpp;
+        if (pot_height) {
+            h = next_pow2(h);
+            hb = (h + s->block_h - 1) / s->block_h;
         }
+        nblocksy = align_u32(hb, th);
         if (i == 0 && s->pitch_en) {
             stride = s->layout.pitch_bytes;
         } else if (i == 0 && !s->compressed && !is_pow2(w) &&
@@ -1180,11 +1205,8 @@ bool r5xx_tex_decode(const R5xxTexRegs *regs, bool is_r500,
     out->layout.micro_mode = (uint8_t)micro_bits;
     out->layout.tiling = tiling_from_bits((regs->offset >> R300_TXO_MACRO_TILE_SHIFT) & 1,
                                           micro_bits);
-    if (out->compressed) {
-        /* Mesa never tiles compressed textures; the TX unit addresses
-         * them linearly in blocks. */
-        out->layout.tiling = R5XX_TILE_LINEAR;
-    }
+    /* Compressed textures keep the tiling too: Mesa never tiles them, but
+     * Apple's driver does, in blocks (see setup_miptree). */
     if (out->pitch_en) {
         uint32_t pitch_px = (f2 & R300_TX_PITCHMASK_MASK) + 1;
         if (out->compressed) {
