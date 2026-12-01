@@ -587,6 +587,39 @@ static void scenario_dxt(void)
     dxt_case("DXT5 Mesa (DXTC_SWIZZLE), nearest", 0x11, false, false);
 }
 
+/*
+ * AA resolve (RB3D_AARESOLVE_CTL bit 0): the covered pixels of color
+ * buffer 0 copied to the resolve target, with buffer 0's tiling (macro +
+ * micro here) at RB3D_AARESOLVE_OFFSET/PITCH.  Redline resolves every frame
+ * with FSAA on.  Both buffers start random; buffer 0 must not change.
+ */
+#define RES_OFF 0x01000000u
+static void resolve_case(const char *name, float x0, float y0, float x1, float y1)
+{
+    raster_defaults();
+    tex_used = 0;
+    fill_random(RT_OFF, RT_W * RT_H * 4);
+    fill_random(RES_OFF, RT_W * RT_H * 4);
+    load_prog(prog_color, 1);
+    R.regs.rb3d_aaresolve_offset = RES_OFF;
+    R.regs.rb3d_aaresolve_pitch = RT_W;
+    R.regs.rb3d_aaresolve_ctl = 1;
+    ntris = 0;
+    add_quad(x0, y0, x1, y1, 0.5f, r5xx_vec4_make(0.3f, 0.6f, 0.9f, 1), 0, 0, 1, 1);
+    run_and_compare(name, RES_OFF, RT_W * RT_H * 4, 0, 0);
+    if (memcmp(vram + RT_OFF, backup + RT_OFF, RT_W * RT_H * 4) ||
+        memcmp(cpu_out + RT_OFF, backup + RT_OFF, RT_W * RT_H * 4)) {
+        printf("FAIL [%s] color buffer 0 changed\n", name);
+        failures++;
+    }
+}
+
+static void scenario_resolve(void)
+{
+    resolve_case("AA resolve, whole buffer", 0, 0, RT_W, RT_H);
+    resolve_case("AA resolve, part, fractional edges", 17.3f, 40.6f, 201.8f, 230.2f);
+}
+
 static void scenario_565_mask(void)
 {
     raster_defaults();
@@ -1215,6 +1248,7 @@ int main(void)
     scenario_depth_stencil();
     scenario_fog();
     scenario_dxt();
+    scenario_resolve();
     scenario_565_mask();
     scenario_uv88();
     scenario_fp16();

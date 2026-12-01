@@ -99,6 +99,9 @@ enum {
      * coordinate, GA_FOG_SCALE/OFFSET, FG_FOG_FACTOR and color as floats */
     RVK_M_FOG_EN, RVK_M_FOG_MODE, RVK_M_FOG_SEL, RVK_M_FOG_SCALE,
     RVK_M_FOG_OFFSET, RVK_M_FOG_FACTOR, RVK_M_FOG_R, RVK_M_FOG_G, RVK_M_FOG_B,
+    /* AA resolve draw: covered pixels copy cb[0] to cb[1] (the resolve
+     * target), nothing else */
+    RVK_M_AA_RESOLVE,
     RVK_M_COUNT
 };
 #define RVK_MISC_WORDS 96

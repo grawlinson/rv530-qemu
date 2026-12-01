@@ -899,7 +899,18 @@ void main()
     bool front = v_misc.y != 0u;
 
     beginInvocationInterlockARB();
-    if (live) {
+    if (live && MISC(RVK_M_AA_RESOLVE) != 0u) {
+        /* AA resolve (r5xx_raster.c shade_pixel): the pixel of color
+         * buffer 0 copied to the resolve target in cb[1], as it is */
+        Surf src = D.cb[0], dst = D.cb[1];
+        uint sa = surf_addr(src, uint(px), uint(py)), da = surf_addr(dst, uint(px), uint(py));
+        bool sg = (src.flags & RVK_CF_GART) != 0u, dg = (dst.flags & RVK_CF_GART) != 0u;
+        if (src.bpp >= 4u) {
+            for (uint i = 0u; i < src.bpp / 4u; i++) wr32(dg, da + 4u * i, rd32(sg, sa + 4u * i));
+        } else {
+            wrn(dg, da, src.bpp, rdn(sg, sa, src.bpp));
+        }
+    } else if (live) {
         bool ok = true;
         if (MISC(RVK_M_ALPHA_TEST) != 0u &&
             !alpha_compare(MISC(RVK_M_ALPHA_FUNC), us_out[0].w, MISCF(RVK_M_ALPHA_REF))) ok = false;

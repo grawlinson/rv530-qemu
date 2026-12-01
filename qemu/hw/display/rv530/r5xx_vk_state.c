@@ -175,7 +175,8 @@ bool rvk_build_draw(RvkDraw *out, const R5xxRaster *r,
     for (n = 0; n < R5XX_MAX_COLOR_BUFS && n < 4; n++) {
         const R5xxSurfaceLayout *l = &r->rt.cbuf[n];
         RvkSurf *sf = &out->cb[n];
-        if (!r->rt.cbuf_enabled[n]) {
+        /* a resolve uses color buffer 0 only (r5xx_raster.c shade_pixel) */
+        if (!r->rt.cbuf_enabled[n] || (d->aa_resolve && n > 0)) {
             continue;
         }
         if (!color_fmt_ok(r->rt.cbuf_format[n]) || l->bpp == 0 || l->bpp > 16) {
@@ -201,6 +202,23 @@ bool rvk_build_draw(RvkDraw *out, const R5xxRaster *r,
         for (c = 0; c < 4; c++) {
             sf->chansrc |= (uint32_t)(d->chan_src[n][c] & 3) << (8 * c);
         }
+    }
+    if (d->aa_resolve) {
+        /* the resolve target goes in cb[1]: the same format and tiling as
+         * color buffer 0, at RB3D_AARESOLVE_OFFSET/PITCH */
+        const R5xxSurfaceLayout *l = &d->resolve;
+        RvkSurf *sf = &out->cb[1];
+        if (!locate(m, l->gpu_addr, surf_bytes(l, (uint32_t)r->d.sc_y1 + 1),
+                    &sf->base, &gart)) {
+            return why(w, wl, "AA resolve target outside VRAM and mapped GART");
+        }
+        sf->pitch = l->pitch_bytes;
+        sf->bpp = l->bpp;
+        sf->tiling = eff_tiling(l);
+        sf->micro = l->micro_mode;
+        sf->fmt = out->cb[0].fmt;
+        sf->flags = RVK_CF_ENABLED | (gart ? RVK_CF_GART : 0);
+        sf->cmask = 0xf;
     }
     if (r->rt.zbuf_enabled) {
         const R5xxSurfaceLayout *l = &r->rt.zbuf;
@@ -268,6 +286,7 @@ bool rvk_build_draw(RvkDraw *out, const R5xxRaster *r,
     mi[RVK_M_FOG_R] = fbits(d->fog_color.f[0]);
     mi[RVK_M_FOG_G] = fbits(d->fog_color.f[1]);
     mi[RVK_M_FOG_B] = fbits(d->fog_color.f[2]);
+    mi[RVK_M_AA_RESOLVE] = d->aa_resolve;
     return true;
 }
 
@@ -406,6 +425,14 @@ void rvk_dirty_ranges(R5xxVkDrawReq *req, const R5xxRaster *r,
     if (y0 < 0) {
         y0 = 0;
     }
+    if (r->d.aa_resolve) {
+        /* a resolve writes only the target, but reads color buffer 0 the
+         * way color writes read their destination: its range too, so the
+         * GPU's copy of it is brought up to date (it comes back unchanged) */
+        add_range(req, &r->rt.cbuf[0], m, y0, y1);
+        add_range(req, &r->d.resolve, m, y0, y1);
+        return;
+    }
     for (n = 0; n < R5XX_MAX_COLOR_BUFS && n < 4; n++) {
         if (r->rt.cbuf_enabled[n]) {
             add_range(req, &r->rt.cbuf[n], m, y0, y1);
@@ -480,6 +507,7 @@ char *rvk_frag_prefix(bool has_f64)
             M(RVK_M_DEPTH_FROM_SHADER), M(RVK_M_FOG_EN), M(RVK_M_FOG_MODE),
             M(RVK_M_FOG_SEL), M(RVK_M_FOG_SCALE), M(RVK_M_FOG_OFFSET),
             M(RVK_M_FOG_FACTOR), M(RVK_M_FOG_R), M(RVK_M_FOG_G), M(RVK_M_FOG_B),
+            M(RVK_M_AA_RESOLVE),
 #undef M
         };
         for (i = 0; i < (int)(sizeof(m) / sizeof(m[0])); i++) {

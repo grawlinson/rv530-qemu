@@ -2063,11 +2063,13 @@ static bool gfx_vk_try(RV530State *s, DrawCtx *dc, uint32_t prim,
     bool ok;
     int k;
 
-    if (!s->vk || !g->us_dec || r500_us_uses_flow_control(g->us_dec)) {
+    if (!s->vk) {
         goto fallback;
     }
-    if (g->raster.d.aa_resolve) {
-        goto fallback;              /* a copy; the CPU path does it */
+    if (!g->us_dec || r500_us_uses_flow_control(g->us_dec)) {
+        trace_rv530_vk_fallback(!g->us_dec ? "no fragment program"
+                                           : "fragment program flow control");
+        goto fallback;
     }
     tex_used = r500_us_tex_units_used(g->us_dec) & REG(s, TX_ENABLE);
     mem.fb_start = s->fb_start;
