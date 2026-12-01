@@ -194,11 +194,30 @@ void r5xx_vk_upload_kick(R5xxVk *vk);
  * see r5xx_vk.c */
 uint64_t *r5xx_vk_check_scan(R5xxVk *vk);
 void r5xx_vk_check_missed(R5xxVk *vk, uint64_t pg);
-/* Submit queued draws and wait.  Returns the number of fragments that
- * passed the depth/stencil tests (occlusion counter) since the last
- * flush. */
+/* Submit queued draws and wait, finishing a batch in flight first.
+ * Returns the number of fragments that passed the depth/stencil tests
+ * (occlusion counter) since the last flush or finish. */
 uint64_t r5xx_vk_flush(R5xxVk *vk);
+/* Draws recorded or a batch in flight. */
 bool r5xx_vk_pending(const R5xxVk *vk);
+/* Draws recorded and not submitted. */
+bool r5xx_vk_recording(const R5xxVk *vk);
+/*
+ * Deferred completion.  r5xx_vk_kick submits the recorded draws without
+ * waiting (true if a batch is then in flight; false without the fence
+ * worker); the worker calls done_fn from its own thread once the GPU is
+ * done.  r5xx_vk_finish then waits if need be, merges the write-back and
+ * returns the occlusion count; it does nothing (0) when another thread is
+ * already finishing the batch.  At most one batch is in flight: a new
+ * batch, r5xx_vk_flush and r5xx_vk_upload_kick need it finished (the first
+ * two finish it themselves, the last does nothing until then).
+ */
+typedef void (*R5xxVkDoneFn)(void *opaque);
+void r5xx_vk_set_done_fn(R5xxVk *vk, R5xxVkDoneFn fn);
+bool r5xx_vk_kick(R5xxVk *vk);
+uint64_t r5xx_vk_finish(R5xxVk *vk);
+bool r5xx_vk_inflight(const R5xxVk *vk);
+bool r5xx_vk_batch_done(R5xxVk *vk);
 /* statistics */
 void r5xx_vk_stats(const R5xxVk *vk, uint64_t *draws, uint64_t *batches,
                    uint64_t *pipelines);

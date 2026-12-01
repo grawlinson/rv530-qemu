@@ -38,6 +38,16 @@ static const RvkMem vram_only = { .fb_start = 0, .vram_size = VRAM_SIZE };
 
 /* ---- helpers ----------------------------------------------------- */
 
+/* deferred completion (scenario_async): run_and_compare kicks the batch,
+ * waits for the fence worker's callback and finishes it, instead of
+ * flushing */
+static bool use_kick;
+static volatile int done_calls;
+static void done_cb(void *opaque)
+{
+    __atomic_add_fetch(&done_calls, 1, __ATOMIC_SEQ_CST);
+}
+
 static uint32_t rng = 12345;
 static uint32_t rnd(void)
 {
@@ -236,7 +246,28 @@ static void run_and_compare(const char *name, uint32_t off, uint32_t len,
         free(draw);
         return;
     }
-    r5xx_vk_flush(vk);
+    if (use_kick) {
+        int before = done_calls, spins = 0;
+        struct timespec nap = { 0, 100000 };
+        if (!r5xx_vk_kick(vk) || !r5xx_vk_inflight(vk) || r5xx_vk_pending(vk) == false) {
+            printf("FAIL [%s] kick: no batch in flight\n", name);
+            failures++;
+        }
+        while (done_calls == before && spins++ < 20000) {
+            nanosleep(&nap, NULL);
+        }
+        if (done_calls == before || !r5xx_vk_batch_done(vk)) {
+            printf("FAIL [%s] the fence worker did not report the batch done\n", name);
+            failures++;
+        }
+        r5xx_vk_finish(vk);
+        if (r5xx_vk_inflight(vk)) {
+            printf("FAIL [%s] still in flight after finish\n", name);
+            failures++;
+        }
+    } else {
+        r5xx_vk_flush(vk);
+    }
     clock_gettime(CLOCK_MONOTONIC, &ts2);
     cpu_ms = (ts1.tv_sec - ts0.tv_sec) * 1e3 + (ts1.tv_nsec - ts0.tv_nsec) / 1e6;
     gpu_ms = (ts2.tv_sec - ts1.tv_sec) * 1e3 + (ts2.tv_nsec - ts1.tv_nsec) / 1e6;
@@ -618,6 +649,24 @@ static void scenario_resolve(void)
 {
     resolve_case("AA resolve, whole buffer", 0, 0, RT_W, RT_H);
     resolve_case("AA resolve, part, fractional edges", 17.3f, 40.6f, 201.8f, 230.2f);
+}
+
+/* the same draws, submitted without waiting and finished after the
+ * worker's callback: equal results, and nothing left in flight */
+static void scenario_async(void)
+{
+    r5xx_vk_set_done_fn(vk, done_cb);
+    use_kick = true;
+    scenario_composite();
+    fog_case("async: fog linear, input 0 alpha (Apple)", 0, 0, -1.0f, 1.0f);
+    dxt_case("async: DXT3 Apple, macro-tiled, bilinear", 0x10, true, true);
+    resolve_case("async: AA resolve, part, fractional edges", 17.3f, 40.6f, 201.8f, 230.2f);
+    use_kick = false;
+    r5xx_vk_set_done_fn(vk, NULL);
+    printf("%s [async] %d completions reported\n", done_calls >= 5 ? "ok  " : "FAIL", done_calls);
+    if (done_calls < 5) {
+        failures++;
+    }
 }
 
 static void scenario_565_mask(void)
@@ -1249,6 +1298,7 @@ int main(void)
     scenario_fog();
     scenario_dxt();
     scenario_resolve();
+    scenario_async();
     scenario_565_mask();
     scenario_uv88();
     scenario_fp16();
