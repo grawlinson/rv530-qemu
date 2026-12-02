@@ -1457,6 +1457,8 @@ typedef struct RsCtx {
     int ntexcomp;
     bool face_used;
     int face_addr;
+    int fog_input;              /* the input the fog coordinate goes to, -1 none */
+    int fog_color;              /* the vertex colour (0-3) whose alpha it is */
 } RsCtx;
 
 /*
@@ -1538,6 +1540,22 @@ static void gfx_rs_setup(RV530State *s, RsCtx *rs, R5xxRaster *r,
                 }
             }
         }
+    }
+    /* Fog: GB_SELECT 0-3 take the fog coordinate from vertex colour n's
+     * alpha (Apple's fixed function writes the factor there: COLOR1's, the
+     * specular colour), not from fragment input n.  The RS need not route
+     * that colour to the fragment shader at all (an untextured, unlit quad
+     * routes only colour 0), so carry it in the last input, which nothing
+     * else uses then.  (Reading input n gave 0, full fog: the near shadow
+     * quads of Redline came out in the fog colour.) */
+    rs->fog_input = -1;
+    r->fog_routed = false;
+    if ((REG(s, FG_FOG_BLEND) & 1) && (REG(s, GB_SELECT) & 7) <= 3 &&
+        max_in < R5XX_MAX_FS_INPUTS) {
+        rs->fog_color = REG(s, GB_SELECT) & 7;
+        rs->fog_input = r->fog_input = R5XX_MAX_FS_INPUTS - 1;
+        r->fog_routed = true;
+        max_in = R5XX_MAX_FS_INPUTS;
     }
     r->num_fs_inputs = max_in;
 }
@@ -1652,6 +1670,9 @@ static void gfx_to_window(RV530State *s, const RsCtx *rs, const GfxVert *v,
                 o->attr[addr] = rs_color(v, ip);
             }
         }
+    }
+    if (rs->fog_input >= 0) {
+        o->attr[rs->fog_input] = r5xx_vec4_make(0, 0, 0, v->slot[SLOT_COL0 + rs->fog_color].f[3]);
     }
 }
 

@@ -888,8 +888,8 @@ void main()
     us_killed = false;
     us_run();
     if (MISC(RVK_M_FOG_EN) != 0u) {
-        /* the fog coordinate: the alpha of input GB_SELECT (0-3) */
-        float fogc = us_input(int(min(MISC(RVK_M_FOG_SEL), 3u))).w;
+        /* the fog coordinate: the alpha of the input the RS setup gave it (GB_SELECT 0-3: vertex colour n) */
+        float fogc = us_input(int(min(MISC(RVK_M_FOG_SEL), uint(RVK_MAX_INPUTS - 1)))).w;
         for (int i = 0; i < 4; i++) us_out[i] = apply_fog(fogc, us_out[i]);
     }
 

@@ -279,7 +279,7 @@ bool rvk_build_draw(RvkDraw *out, const R5xxRaster *r,
     mi[RVK_M_DEPTH_FROM_SHADER] = d->depth_from_shader;
     mi[RVK_M_FOG_EN] = d->fog_enable;
     mi[RVK_M_FOG_MODE] = d->fog_mode;
-    mi[RVK_M_FOG_SEL] = d->fog_select;
+    mi[RVK_M_FOG_SEL] = r->fog_routed ? (uint32_t)r->fog_input : (uint32_t)d->fog_select;
     mi[RVK_M_FOG_SCALE] = fbits(d->fog_scale);
     mi[RVK_M_FOG_OFFSET] = fbits(d->fog_offset);
     mi[RVK_M_FOG_FACTOR] = fbits(d->fog_factor);
